@@ -411,8 +411,12 @@ function renderChatMessage(msg) {
   el.className = `message ${role}`;
 
   const textContainer = document.createElement('div');
-  textContainer.style.whiteSpace = 'pre-wrap';
-  textContainer.textContent = msg.content;
+  textContainer.className = 'markdown-body';
+  if (role === 'assistant') {
+    textContainer.innerHTML = renderMarkdown(msg.content);
+  } else {
+    textContainer.textContent = msg.content;
+  }
   el.appendChild(textContainer);
 
   if (msg.citations && msg.citations.length > 0) {
@@ -499,6 +503,77 @@ function escapeHtml(str) {
 }
 
 /**
+ * Render the small Markdown subset used by model responses. The source is
+ * escaped before formatting so model output cannot inject arbitrary HTML.
+ */
+function renderMarkdown(markdown) {
+  const normalized = String(markdown || '')
+    // Some providers return Markdown with literal backslashes before syntax.
+    .replace(/\\(?=[#*_`\[\]-])/g, '');
+  const lines = escapeHtml(normalized).split(/\r?\n/);
+  const output = [];
+  let listType = null;
+  let inCodeBlock = false;
+
+  const closeList = () => {
+    if (listType) output.push(`</${listType}>`);
+    listType = null;
+  };
+
+  const inline = value => value
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/__([^_]+)__/g, '<strong>$1</strong>')
+    .replace(/\*([^*]+)\*/g, '<em>$1</em>')
+    .replace(/_([^_]+)_/g, '<em>$1</em>')
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+
+  for (const line of lines) {
+    if (line.trim().startsWith('```')) {
+      if (inCodeBlock) {
+        output.push('</code></pre>');
+      } else {
+        closeList();
+        output.push('<pre><code>');
+      }
+      inCodeBlock = !inCodeBlock;
+      continue;
+    }
+    if (inCodeBlock) {
+      output.push(`${line}\n`);
+      continue;
+    }
+
+    const heading = line.match(/^(#{1,6})\s+(.+)$/);
+    const bullet = line.match(/^\s*[-*]\s+(.+)$/);
+    const numbered = line.match(/^\s*\d+[.)]\s+(.+)$/);
+
+    if (heading) {
+      closeList();
+      const level = heading[1].length;
+      output.push(`<h${level}>${inline(heading[2])}</h${level}>`);
+    } else if (bullet || numbered) {
+      const nextType = bullet ? 'ul' : 'ol';
+      if (listType !== nextType) {
+        closeList();
+        listType = nextType;
+        output.push(`<${listType}>`);
+      }
+      output.push(`<li>${inline((bullet || numbered)[1])}</li>`);
+    } else if (!line.trim()) {
+      closeList();
+    } else {
+      closeList();
+      output.push(`<p>${inline(line)}</p>`);
+    }
+  }
+
+  if (inCodeBlock) output.push('</code></pre>');
+  closeList();
+  return output.join('');
+}
+
+/**
  * Append message element to the chat stream
  */
 function addMessage(text, kind) {
@@ -541,8 +616,8 @@ async function askOwlChemy(prompt) {
 
     if (data.answer) {
       const textContainer = document.createElement('div');
-      textContainer.style.whiteSpace = 'pre-wrap';
-      textContainer.textContent = data.answer;
+      textContainer.className = 'markdown-body';
+      textContainer.innerHTML = renderMarkdown(data.answer);
       typing.appendChild(textContainer);
 
       // Interactive Citations display

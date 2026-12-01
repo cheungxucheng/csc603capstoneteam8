@@ -476,6 +476,76 @@ textarea {
     white-space: pre-line
 }
 
+.message.assistant .markdown-body {
+    white-space: normal;
+    overflow-wrap: anywhere
+}
+
+.markdown-body p {
+    margin: 0 0 10px
+}
+
+.markdown-body p:last-child {
+    margin-bottom: 0
+}
+
+.markdown-body h1,
+.markdown-body h2,
+.markdown-body h3,
+.markdown-body h4,
+.markdown-body h5,
+.markdown-body h6 {
+    font-family: Georgia, serif;
+    line-height: 1.25;
+    margin: 5px 0 9px;
+}
+
+.markdown-body h1 { font-size: 19px }
+.markdown-body h2 { font-size: 17px }
+.markdown-body h3 { font-size: 15px }
+.markdown-body h4,
+.markdown-body h5,
+.markdown-body h6 { font-size: 13px }
+
+.markdown-body ul,
+.markdown-body ol {
+    margin: 5px 0 11px 20px;
+    padding: 0
+}
+
+.markdown-body li {
+    margin: 4px 0
+}
+
+.markdown-body code {
+    background: #ececf3;
+    border-radius: 4px;
+    padding: 1px 4px;
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: .9em
+}
+
+.markdown-body pre {
+    background: #20252b;
+    color: #f5f5f0;
+    border-radius: 8px;
+    padding: 10px;
+    overflow-x: auto;
+    white-space: pre-wrap;
+    margin: 8px 0
+}
+
+.markdown-body pre code {
+    background: transparent;
+    padding: 0;
+    color: inherit
+}
+
+.markdown-body a {
+    color: var(--purple);
+    text-decoration: underline
+}
+
 .message.user {
     align-self: flex-end;
     background: var(--purple);
