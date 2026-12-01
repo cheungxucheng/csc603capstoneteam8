@@ -217,7 +217,7 @@ Factors affecting enzyme kinetics include temperature, pH, substrate concentrati
 /**
  * Internal helper to insert a document and index all of its RAG chunks
  */
-function insertDocumentWithChunks({ id = null, userId = null, name, content, status = 'Ready' }) {
+function insertDocumentWithChunks({ id = null, userId = null, name, content, status = 'Ready', storeContent = true }) {
   const docId = id || `doc-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
   const cleanContent = rag.cleanText(content);
   const chunks = rag.chunkText(cleanContent);
@@ -225,7 +225,7 @@ function insertDocumentWithChunks({ id = null, userId = null, name, content, sta
   db.prepare(`
     INSERT INTO documents (id, user_id, name, chunks, status, content)
     VALUES (?, ?, ?, ?, ?, ?)
-  `).run(docId, userId, name, chunks.length, status, cleanContent);
+  `).run(docId, userId, name, chunks.length, status, storeContent ? cleanContent : null);
 
   const insertChunkStmt = db.prepare(`
     INSERT INTO document_chunks (id, document_id, chunk_index, content, char_count)
@@ -341,8 +341,17 @@ function getDocuments(userId = null) {
   `).all();
 }
 
-function createDocument({ userId = null, name, content = '', status = 'Ready' }) {
-  return insertDocumentWithChunks({ userId, name, content, status });
+function getGlobalDocuments() {
+  return db.prepare(`
+    SELECT id, name, chunks, status, created_at
+    FROM documents
+    WHERE user_id IS NULL
+    ORDER BY created_at ASC
+  `).all();
+}
+
+function createDocument({ userId = null, name, content = '', status = 'Ready', storeContent = true }) {
+  return insertDocumentWithChunks({ userId, name, content, status, storeContent });
 }
 
 function deleteDocument(docId, userId = null) {
@@ -490,6 +499,7 @@ module.exports = {
   createSession,
   deleteSession,
   getDocuments,
+  getGlobalDocuments,
   createDocument,
   deleteDocument,
   getDocumentChunks,

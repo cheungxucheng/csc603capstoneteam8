@@ -159,7 +159,8 @@ function ingest(options) {
         userId: null,
         name,
         content: extractedText,
-        status: 'Ready'
+        status: 'Ready',
+        storeContent: false
       });
 
       existingByName.set(name, document);
