@@ -4,9 +4,25 @@ const messages = $('#messages');
 // State management
 let currentToken = localStorage.getItem('owlchemy_token') || localStorage.getItem('study_spark_token') || null;
 let currentUser = null;
-let currentSessionId = localStorage.getItem('owlchemy_session_id') || null;
+let currentSessionId = null;
 let authMode = 'login'; // 'login' or 'register'
 let selectedFile = null;
+
+function getSessionStorageKey(userId) {
+  return userId ? `owlchemy_session_id_${userId}` : null;
+}
+
+function setActiveSessionId(sessionId) {
+  currentSessionId = sessionId || null;
+  const key = getSessionStorageKey(currentUser?.id);
+  if (key) {
+    if (currentSessionId) {
+      localStorage.setItem(key, currentSessionId);
+    } else {
+      localStorage.removeItem(key);
+    }
+  }
+}
 
 /**
  * Helper to build auth headers
@@ -54,7 +70,9 @@ function updateAuthUI(user) {
  * Check if the stored token belongs to a valid user session
  */
 async function checkAuthSession() {
+  localStorage.removeItem('owlchemy_session_id');
   if (!currentToken) {
+    currentSessionId = null;
     updateAuthUI(null);
     return;
   }
@@ -63,14 +81,17 @@ async function checkAuthSession() {
     if (res.ok) {
       const data = await res.json();
       updateAuthUI(data.user);
+      currentSessionId = localStorage.getItem(getSessionStorageKey(data.user.id)) || null;
     } else {
       localStorage.removeItem('owlchemy_token');
       localStorage.removeItem('study_spark_token');
       currentToken = null;
+      currentSessionId = null;
       updateAuthUI(null);
     }
   } catch (err) {
     console.warn('Could not verify auth session:', err);
+    currentSessionId = null;
     updateAuthUI(null);
   }
 }
@@ -142,7 +163,6 @@ async function handleSignOut() {
   }
   localStorage.removeItem('owlchemy_token');
   localStorage.removeItem('study_spark_token');
-  localStorage.removeItem('owlchemy_session_id');
   currentToken = null;
   currentSessionId = null;
   messages.innerHTML = '';
@@ -156,6 +176,10 @@ async function handleSignOut() {
  * Open Course Materials & Document Ingestion Modal
  */
 function openMaterialsModal(tab = 'list') {
+  if (!currentUser) {
+    openAuthModal('login');
+    return;
+  }
   const modal = $('#materials-modal');
   modal.classList.add('open');
   modal.setAttribute('aria-hidden', 'false');
@@ -204,8 +228,19 @@ async function loadMaterials() {
   const container = $('#materials-list-container');
   const countBadge = $('#mat-count');
 
+  if (!currentUser) {
+    if (countBadge) countBadge.textContent = '0';
+    container.innerHTML = '<div style="text-align: center; color: var(--muted); padding: 30px;">Sign in to view and upload your course materials.</div>';
+    return;
+  }
+
   try {
     const res = await fetch('/api/documents', { headers: authHeaders() });
+    if (res.status === 401) {
+      if (countBadge) countBadge.textContent = '0';
+      container.innerHTML = '<div style="text-align: center; color: var(--muted); padding: 30px;">Sign in to view and upload your course materials.</div>';
+      return;
+    }
     const data = await res.json();
     const docs = data.documents || [];
 
@@ -230,12 +265,12 @@ async function loadMaterials() {
           <div class="material-meta">
             <span class="material-badge">${doc.chunks || 1} knowledge chunk${doc.chunks === 1 ? '' : 's'}</span>
             <span>•</span>
-            <span>Status: ${escapeHtml(doc.status || 'Ready')}</span>
+            <span>${doc.isOwner ? 'My upload' : 'Course library'}</span>
           </div>
         </div>
         <div class="material-actions">
           <button type="button" class="action-btn-small btn-view-chunks" data-id="${doc.id}" data-name="${escapeHtml(doc.name)}">View chunks</button>
-          <button type="button" class="action-btn-small danger btn-delete-doc" data-id="${doc.id}" title="Delete document">×</button>
+          ${doc.isOwner ? `<button type="button" class="action-btn-small danger btn-delete-doc" data-id="${doc.id}" title="Delete document">×</button>` : ''}
         </div>
       </div>
     `).join('');
@@ -327,15 +362,28 @@ async function deleteDocument(docId) {
  */
 async function loadSessions(preserveMessages = false) {
   const sessionList = $('#session-list');
+
+  if (!currentUser) {
+    setActiveSessionId(null);
+    if (!preserveMessages) messages.innerHTML = '';
+    sessionList.innerHTML = '<div class="session"><div><strong>Sign in to view sessions</strong><small>Your study history is private</small></div></div>';
+    return;
+  }
+
   try {
     const response = await fetch('/api/sessions', { headers: authHeaders() });
+    if (response.status === 401) {
+      setActiveSessionId(null);
+      if (!preserveMessages) messages.innerHTML = '';
+      sessionList.innerHTML = '<div class="session"><div><strong>Sign in to view sessions</strong><small>Your study history is private</small></div></div>';
+      return;
+    }
     const data = await response.json();
     if (data.sessions && data.sessions.length > 0) {
       // Pick active session: stored session or default to the first
       const hasActive = data.sessions.some(s => s.id === currentSessionId);
       if (!hasActive) {
-        currentSessionId = data.sessions[0].id;
-        localStorage.setItem('owlchemy_session_id', currentSessionId);
+        setActiveSessionId(data.sessions[0].id);
       }
 
       sessionList.innerHTML = data.sessions.map((session) => `
@@ -354,8 +402,7 @@ async function loadSessions(preserveMessages = false) {
         el.addEventListener('click', async () => {
           sessionList.querySelectorAll('.session').forEach(s => s.classList.remove('active'));
           el.classList.add('active');
-          currentSessionId = el.dataset.id;
-          localStorage.setItem('owlchemy_session_id', currentSessionId);
+          setActiveSessionId(el.dataset.id);
           await loadChatHistory(currentSessionId);
         });
       });
@@ -375,8 +422,7 @@ async function loadSessions(preserveMessages = false) {
             });
             if (res.ok) {
               if (currentSessionId === sessionId) {
-                currentSessionId = null;
-                localStorage.removeItem('owlchemy_session_id');
+                setActiveSessionId(null);
                 messages.innerHTML = '';
               }
               await loadSessions();
@@ -395,6 +441,8 @@ async function loadSessions(preserveMessages = false) {
       }
 
     } else {
+      setActiveSessionId(null);
+      if (!preserveMessages) messages.innerHTML = '';
       sessionList.innerHTML = '<div class="session"><div><strong>No sessions yet</strong><small>Start asking questions</small></div></div>';
     }
   } catch (error) {
@@ -475,18 +523,33 @@ async function loadChatHistory(sessionId) {
   }
 }
 
+function resetProgressUI() {
+  if ($('#streak-count')) $('#streak-count').textContent = '0 day streak';
+  if ($('#mastery-percent')) $('#mastery-percent').textContent = '0%';
+  if ($('#mastery-bar')) $('#mastery-bar').style.width = '0%';
+  if ($('#stat-questions')) $('#stat-questions').textContent = '0';
+  if ($('#focus-topic')) $('#focus-topic').textContent = 'Sign in to track';
+}
+
 /**
  * Load student learning progress from database
  */
 async function loadProgress() {
+  if (!currentUser) {
+    resetProgressUI();
+    return;
+  }
   try {
     const res = await fetch('/api/progress', { headers: authHeaders() });
-    if (!res.ok) return;
+    if (!res.ok) {
+      if (res.status === 401) resetProgressUI();
+      return;
+    }
     const p = await res.json();
     if ($('#streak-count')) $('#streak-count').textContent = `${p.streak || 1} day streak`;
     if ($('#mastery-percent')) $('#mastery-percent').textContent = `${p.mastery || 0}%`;
     if ($('#mastery-bar')) $('#mastery-bar').style.width = `${Math.min(100, Math.max(0, p.mastery || 0))}%`;
-    if ($('#stat-questions')) $('#stat-questions').textContent = `${p.questions || 0}`;
+    if ($('#stat-questions')) $('#stat-questions').textContent = `${p.questions ?? 0}`;
     if ($('#focus-topic') && p.focus) $('#focus-topic').textContent = p.focus;
   } catch (err) {
     console.warn('Could not load progress snapshot:', err);
@@ -590,7 +653,12 @@ function addMessage(text, kind) {
  */
 async function askOwlChemy(prompt) {
   const cleanPrompt = prompt.trim();
-  if (!cleanPrompt) return;
+  if (!cleanPrompt) return false;
+
+  if (!currentUser) {
+    openAuthModal('login');
+    return false;
+  }
 
   addMessage(cleanPrompt, 'user');
 
@@ -610,6 +678,13 @@ async function askOwlChemy(prompt) {
         sessionId: currentSessionId
       })
     });
+
+    if (response.status === 401) {
+      typing.remove();
+      await handleSignOut();
+      openAuthModal('login');
+      return false;
+    }
 
     const data = await response.json();
     typing.innerHTML = ''; // Clear typing dots
@@ -671,13 +746,14 @@ async function askOwlChemy(prompt) {
     loadProgress();
 
     if (data.sessionId && data.sessionId !== currentSessionId) {
-      currentSessionId = data.sessionId;
-      localStorage.setItem('owlchemy_session_id', currentSessionId);
+      setActiveSessionId(data.sessionId);
       loadSessions(true);
     }
 
+    return true;
   } catch (error) {
     typing.textContent = 'OwlChemy is currently unreachable. Please check your local server.';
+    return false;
   }
 }
 
@@ -686,12 +762,18 @@ async function askOwlChemy(prompt) {
 // ============================================================================
 
 // Chat submission
-$('#chat-form').addEventListener('submit', event => {
+$('#chat-form').addEventListener('submit', async event => {
   event.preventDefault();
   const input = $('#message-input');
-  askOwlChemy(input.value);
+  const text = input.value;
+  if (!text.trim()) return;
+  if (!currentUser) {
+    openAuthModal('login');
+    return;
+  }
   input.value = '';
   input.style.height = 'auto';
+  await askOwlChemy(text);
 });
 
 $('#message-input').addEventListener('keydown', event => {
@@ -719,18 +801,23 @@ document.querySelectorAll('[data-prompt]').forEach(button => {
 
 // New study session creation
 async function createNewSession(customTitle = null) {
+  if (!currentUser) {
+    openAuthModal('login');
+    return;
+  }
+  const titleInput = customTitle || prompt('Enter a name for this study session:', 'Biology study session');
+  if (titleInput === null) return; // User cancelled prompt
+  const title = titleInput.trim() || 'New study session';
   messages.innerHTML = '';
-  const title = customTitle || prompt('Enter a name for this study session:', 'Biology study session') || 'New study session';
   try {
     const res = await fetch('/api/sessions', {
       method: 'POST',
       headers: authHeaders(),
-      body: JSON.stringify({ title: title.trim() })
+      body: JSON.stringify({ title })
     });
     if (res.ok) {
       const data = await res.json();
-      currentSessionId = data.session.id;
-      localStorage.setItem('owlchemy_session_id', currentSessionId);
+      setActiveSessionId(data.session.id);
       await loadSessions(true);
       addMessage(`Started new session: ${data.session.title}`, 'assistant');
     }
@@ -959,7 +1046,9 @@ $('#auth-form').addEventListener('submit', async event => {
 
     currentToken = data.token;
     localStorage.setItem('owlchemy_token', currentToken);
+    messages.innerHTML = '';
     updateAuthUI(data.user);
+    currentSessionId = localStorage.getItem(getSessionStorageKey(data.user.id)) || null;
     closeAuthModal();
 
     $('#auth-password').value = '';
@@ -968,7 +1057,9 @@ $('#auth-form').addEventListener('submit', async event => {
     await loadProgress();
     await loadMaterials();
 
-    addMessage(`Welcome, ${data.user.name}! OwlChemy has loaded your course notes and study history.`, 'assistant');
+    if (messages.children.length === 0) {
+      addMessage(`Welcome, ${data.user.name}! Ask a question or upload course notes to get started.`, 'assistant');
+    }
 
   } catch (err) {
     errorEl.textContent = err.message;

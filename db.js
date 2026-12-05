@@ -112,9 +112,9 @@ function initDatabase() {
     );
   `);
 
-  // Ensure any orphaned messages are linked to default session
+  // Ensure any legacy orphaned messages for the demo user are linked to default session
   try {
-    db.exec(`UPDATE chat_messages SET session_id = 'session-1' WHERE session_id IS NULL;`);
+    db.exec(`UPDATE chat_messages SET session_id = 'session-1' WHERE session_id IS NULL AND user_id = 'user-demo-1';`);
   } catch (_) {}
 
   seedDemoData();
@@ -313,32 +313,50 @@ function createSession({ userId, title, icon = '▣', time = 'Just now' }) {
   return { id, userId, title, time, icon };
 }
 
-function deleteSession(sessionId, userId = null) {
-  if (userId) {
-    const session = db.prepare('SELECT id, user_id FROM sessions WHERE id = ?').get(sessionId);
-    if (!session || (session.user_id && session.user_id !== userId)) {
-      return false;
-    }
+function getSessionById(sessionId, userId) {
+  if (!sessionId || !userId) return null;
+  return db.prepare(`
+    SELECT id, user_id, title, time, icon, created_at
+    FROM sessions
+    WHERE id = ? AND user_id = ?
+  `).get(sessionId, userId) || null;
+}
+
+function deleteSession(sessionId, userId) {
+  if (!sessionId || !userId) return false;
+  const session = db.prepare('SELECT id, user_id FROM sessions WHERE id = ?').get(sessionId);
+  if (!session || session.user_id !== userId) {
+    return false;
   }
-  db.prepare('DELETE FROM sessions WHERE id = ?').run(sessionId);
+  db.prepare('DELETE FROM sessions WHERE id = ? AND user_id = ?').run(sessionId, userId);
   return true;
 }
 
 // Course documents & materials
 function getDocuments(userId = null) {
-  if (userId) {
-    return db.prepare(`
-      SELECT id, name, chunks, status, created_at
-      FROM documents
-      WHERE user_id IS NULL OR user_id = ?
-      ORDER BY created_at ASC
-    `).all(userId);
-  }
-  return db.prepare(`
-    SELECT id, name, chunks, status, created_at
-    FROM documents
-    ORDER BY created_at ASC
-  `).all();
+  const rows = userId
+    ? db.prepare(`
+        SELECT id, user_id, name, chunks, status, created_at
+        FROM documents
+        WHERE user_id IS NULL OR user_id = ?
+        ORDER BY created_at ASC
+      `).all(userId)
+    : db.prepare(`
+        SELECT id, user_id, name, chunks, status, created_at
+        FROM documents
+        WHERE user_id IS NULL
+        ORDER BY created_at ASC
+      `).all();
+
+  return rows.map(doc => ({
+    id: doc.id,
+    name: doc.name,
+    chunks: doc.chunks,
+    status: doc.status,
+    created_at: doc.created_at,
+    isOwner: Boolean(userId && doc.user_id === userId),
+    isGlobal: doc.user_id === null
+  }));
 }
 
 function getGlobalDocuments() {
@@ -354,18 +372,23 @@ function createDocument({ userId = null, name, content = '', status = 'Ready', s
   return insertDocumentWithChunks({ userId, name, content, status, storeContent });
 }
 
-function deleteDocument(docId, userId = null) {
-  if (userId) {
-    const doc = db.prepare('SELECT id, user_id FROM documents WHERE id = ?').get(docId);
-    if (!doc || (doc.user_id && doc.user_id !== userId)) {
-      return false;
-    }
+function deleteDocument(docId, userId) {
+  if (!docId || !userId) return false;
+  const doc = db.prepare('SELECT id, user_id FROM documents WHERE id = ?').get(docId);
+  // Only the owning user can delete their own document (prevents deleting global docs or another user's docs)
+  if (!doc || doc.user_id !== userId) {
+    return false;
   }
-  db.prepare('DELETE FROM documents WHERE id = ?').run(docId);
+  db.prepare('DELETE FROM documents WHERE id = ? AND user_id = ?').run(docId, userId);
   return true;
 }
 
-function getDocumentChunks(documentId) {
+function getDocumentChunks(documentId, userId = null) {
+  const doc = db.prepare('SELECT id, user_id FROM documents WHERE id = ?').get(documentId);
+  if (!doc) return null;
+  if (doc.user_id !== null && doc.user_id !== userId) {
+    return null;
+  }
   return db.prepare(`
     SELECT id, document_id, chunk_index, content, char_count
     FROM document_chunks
@@ -416,6 +439,8 @@ function saveChatMessage({ id = null, sessionId = null, userId = null, role, con
 }
 
 function getChatHistory(sessionId, userId = null) {
+  if (!userId) return [];
+
   let query = `
     SELECT id, role, content, citations, created_at
     FROM chat_messages
@@ -423,13 +448,11 @@ function getChatHistory(sessionId, userId = null) {
   const params = [];
 
   if (sessionId) {
-    query += ' WHERE session_id = ?';
-    params.push(sessionId);
-  } else if (userId) {
+    query += ' WHERE session_id = ? AND user_id = ?';
+    params.push(sessionId, userId);
+  } else {
     query += ' WHERE user_id = ?';
     params.push(userId);
-  } else {
-    return [];
   }
 
   query += ' ORDER BY created_at ASC';
@@ -496,6 +519,7 @@ module.exports = {
   findUserByToken,
   deleteAuthToken,
   getSessions,
+  getSessionById,
   createSession,
   deleteSession,
   getDocuments,

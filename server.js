@@ -98,8 +98,14 @@ async function handleApi(req, res, url) {
   }
 
   const { user, token } = getAuthUser(req);
-  const fallbackDemoUser = db.findUserByEmail('jordan@example.com');
-  const activeUser = user || fallbackDemoUser;
+
+  function requireAuth() {
+    if (!user) {
+      json(res, 401, { error: 'Authentication required. Please sign in.' });
+      return false;
+    }
+    return true;
+  }
 
   // --------------------------------------------------------------------------
   // Health check
@@ -195,28 +201,31 @@ async function handleApi(req, res, url) {
   }
 
   // --------------------------------------------------------------------------
-  // Study Sessions (Database-backed)
+  // Study Sessions (Database-backed, Auth-required)
   // --------------------------------------------------------------------------
   if (req.method === 'GET' && url.pathname === '/api/sessions') {
-    const sessions = db.getSessions(activeUser.id);
+    if (!requireAuth()) return;
+    const sessions = db.getSessions(user.id);
     return json(res, 200, { sessions });
   }
 
   if (req.method === 'POST' && url.pathname === '/api/sessions') {
+    if (!requireAuth()) return;
     const body = await parseBody(req);
     const title = String(body.title || 'Untitled session').trim();
     const icon = String(body.icon || '▣');
-    const newSession = db.createSession({ userId: activeUser.id, title, icon });
+    const newSession = db.createSession({ userId: user.id, title, icon });
     return json(res, 201, { session: newSession });
   }
 
   // Delete study session
   if ((req.method === 'DELETE' && url.pathname === '/api/sessions') || (req.method === 'POST' && url.pathname === '/api/sessions/delete')) {
+    if (!requireAuth()) return;
     const body = req.method === 'POST' ? await parseBody(req) : {};
     const sessionId = url.searchParams.get('id') || body.id;
     if (!sessionId) return json(res, 400, { error: 'Session id is required' });
 
-    const success = db.deleteSession(sessionId, activeUser.id);
+    const success = db.deleteSession(sessionId, user.id);
     if (!success) {
       return json(res, 403, { error: 'Could not delete session or permission denied' });
     }
@@ -224,23 +233,29 @@ async function handleApi(req, res, url) {
   }
 
   // --------------------------------------------------------------------------
-  // Course Materials & RAG Document Ingestion
+  // Course Materials & RAG Document Ingestion (Auth-required)
   // --------------------------------------------------------------------------
   if (req.method === 'GET' && url.pathname === '/api/documents') {
-    const documents = db.getDocuments(activeUser.id);
+    if (!requireAuth()) return;
+    const documents = db.getDocuments(user.id);
     return json(res, 200, { documents });
   }
 
   // View chunks of a specific document
   if (req.method === 'GET' && url.pathname === '/api/documents/chunks') {
+    if (!requireAuth()) return;
     const docId = url.searchParams.get('id');
     if (!docId) return json(res, 400, { error: 'Document id is required' });
-    const chunks = db.getDocumentChunks(docId);
+    const chunks = db.getDocumentChunks(docId, user.id);
+    if (chunks === null) {
+      return json(res, 403, { error: 'Document not found or permission denied' });
+    }
     return json(res, 200, { chunks });
   }
 
   // Add document by direct text or note
   if (req.method === 'POST' && url.pathname === '/api/documents') {
+    if (!requireAuth()) return;
     const body = await parseBody(req);
     const name = String(body.name || 'Untitled course material').trim();
     const rawContent = String(body.content || '').trim();
@@ -250,7 +265,7 @@ async function handleApi(req, res, url) {
     }
 
     const document = db.createDocument({
-      userId: activeUser.id,
+      userId: user.id,
       name,
       content: rawContent,
       status: 'Ready'
@@ -264,6 +279,7 @@ async function handleApi(req, res, url) {
 
   // Upload document file (Text, Markdown, or PDF encoded as base64 or string)
   if (req.method === 'POST' && url.pathname === '/api/documents/upload') {
+    if (!requireAuth()) return;
     const body = await parseBody(req);
     const filename = String(body.filename || body.name || 'Course note.txt').trim();
     const fileData = body.fileData || body.content || '';
@@ -283,7 +299,7 @@ async function handleApi(req, res, url) {
     }
 
     const document = db.createDocument({
-      userId: activeUser.id,
+      userId: user.id,
       name: filename.replace(/\.[^/.]+$/, ''), // remove file extension for cleaner title
       content: extractedText,
       status: 'Ready'
@@ -298,11 +314,12 @@ async function handleApi(req, res, url) {
 
   // Delete a document
   if ((req.method === 'DELETE' && url.pathname === '/api/documents') || (req.method === 'POST' && url.pathname === '/api/documents/delete')) {
+    if (!requireAuth()) return;
     const body = req.method === 'POST' ? await parseBody(req) : {};
     const docId = url.searchParams.get('id') || body.id;
     if (!docId) return json(res, 400, { error: 'Document id is required' });
 
-    const success = db.deleteDocument(docId, activeUser.id);
+    const success = db.deleteDocument(docId, user.id);
     if (!success) {
       return json(res, 403, { error: 'Could not delete document or permission denied' });
     }
@@ -310,59 +327,75 @@ async function handleApi(req, res, url) {
   }
 
   // --------------------------------------------------------------------------
-  // Progress Snapshot (Database-backed)
+  // Progress Snapshot (Database-backed, Auth-required)
   // --------------------------------------------------------------------------
   if (req.method === 'GET' && url.pathname === '/api/progress') {
-    const progress = db.getProgress(activeUser.id);
+    if (!requireAuth()) return;
+    const progress = db.getProgress(user.id);
     return json(res, 200, progress);
   }
 
   // --------------------------------------------------------------------------
-  // Chat History
+  // Chat History (Auth-required & session-owner-verified)
   // --------------------------------------------------------------------------
   if (req.method === 'GET' && url.pathname === '/api/chat/history') {
+    if (!requireAuth()) return;
     const sessionId = url.searchParams.get('sessionId') || null;
-    const messages = db.getChatHistory(sessionId, activeUser.id);
+    if (sessionId) {
+      const ownedSession = db.getSessionById(sessionId, user.id);
+      if (!ownedSession) {
+        return json(res, 403, { error: 'Session not found or permission denied', messages: [] });
+      }
+    }
+    const messages = db.getChatHistory(sessionId, user.id);
     return json(res, 200, { messages });
   }
 
   // --------------------------------------------------------------------------
-  // Chat Endpoint — LLM Generation with Retrieved Passages
+  // Chat Endpoint — LLM Generation with Retrieved Passages (Auth-required)
   // --------------------------------------------------------------------------
   if (req.method === 'POST' && url.pathname === '/api/chat') {
+    if (!requireAuth()) return;
     const body = await parseBody(req);
     const prompt = String(body.message || '').trim();
-    const sessionId = body.sessionId || null;
+    const requestedSessionId = body.sessionId || null;
 
     if (!prompt) {
       return json(res, 400, { error: 'message is required' });
     }
 
-    // Resolve an active session so messages are always organized and persisted
-    let activeSessionId = sessionId;
+    // Verify requested session belongs to the authenticated user; otherwise resolve/create one for this user
+    let activeSessionId = null;
+    if (requestedSessionId) {
+      const ownedSession = db.getSessionById(requestedSessionId, user.id);
+      if (ownedSession) {
+        activeSessionId = ownedSession.id;
+      }
+    }
+
     if (!activeSessionId) {
-      const userSessions = db.getSessions(activeUser.id);
+      const userSessions = db.getSessions(user.id);
       if (userSessions && userSessions.length > 0) {
         activeSessionId = userSessions[0].id;
       } else {
-        const newSession = db.createSession({ userId: activeUser.id, title: prompt.slice(0, 30) + '...' });
+        const newSession = db.createSession({
+          userId: user.id,
+          title: prompt.slice(0, 30) + (prompt.length > 30 ? '...' : '')
+        });
         activeSessionId = newSession.id;
       }
     }
 
     // 1. Retrieve relevant passages from the RAG chunks database
-    const retrievedPassages = db.retrievePassages(prompt, activeUser.id, 3);
+    const retrievedPassages = db.retrievePassages(prompt, user.id, 3);
 
     // 2. Fetch recent conversation history for this study session
-    let conversationHistory = [];
-    if (activeSessionId) {
-      conversationHistory = db.getChatHistory(activeSessionId, activeUser.id);
-    }
+    const conversationHistory = db.getChatHistory(activeSessionId, user.id);
 
     // 3. Save student question to chat history
     db.saveChatMessage({
       sessionId: activeSessionId,
-      userId: activeUser.id,
+      userId: user.id,
       role: 'user',
       content: prompt
     });
@@ -377,14 +410,14 @@ async function handleApi(req, res, url) {
     // 5. Save assistant reply to chat history
     db.saveChatMessage({
       sessionId: activeSessionId,
-      userId: activeUser.id,
+      userId: user.id,
       role: 'assistant',
       content: llmResponse.answer,
       citations: llmResponse.citations
     });
 
     // 6. Track student activity in database
-    db.incrementUserQuestions(activeUser.id);
+    db.incrementUserQuestions(user.id);
 
     return json(res, 200, {
       ...llmResponse,
