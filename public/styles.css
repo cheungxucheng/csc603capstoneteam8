@@ -329,6 +329,10 @@ textarea {
     padding: 6px 9px
 }
 
+.show-insights-button {
+    display: none
+}
+
 .help-button span {
     margin-left: 4px;
     font-size: 11px
@@ -874,6 +878,21 @@ textarea {
 @keyframes bounce {
     50% {
         transform: translateY(-3px)
+    }
+}
+
+@media(min-width:1051px) {
+    .app-shell.insights-closed {
+        grid-template-columns: minmax(220px, 258px) minmax(0, 1fr)
+    }
+
+    .app-shell.insights-closed .insights {
+        display: none
+    }
+
+    .app-shell.insights-closed .show-insights-button {
+        display: inline-flex;
+        align-items: center
     }
 }
 

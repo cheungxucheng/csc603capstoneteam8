@@ -835,6 +835,15 @@ $('#nav-materials-link')?.addEventListener('click', (e) => {
   openMaterialsModal('list');
 });
 $('#open-materials-topbar')?.addEventListener('click', () => openMaterialsModal('list'));
+$('.close-insights')?.addEventListener('click', () => {
+  $('.app-shell').classList.add('insights-closed');
+});
+$('#show-insights-topbar')?.addEventListener('click', () => {
+  $('.app-shell').classList.remove('insights-closed');
+});
+$('#nav-progress-link')?.addEventListener('click', () => {
+  $('.app-shell').classList.remove('insights-closed');
+});
 
 $('#tab-mat-list')?.addEventListener('click', () => switchMaterialsTab('list'));
 $('#tab-mat-upload')?.addEventListener('click', () => switchMaterialsTab('upload'));
