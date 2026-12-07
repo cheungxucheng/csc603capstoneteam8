@@ -336,6 +336,32 @@ async function handleApi(req, res, url) {
   }
 
   // --------------------------------------------------------------------------
+  // Quizzes & quiz attempts (Auth-required)
+  // --------------------------------------------------------------------------
+  if (req.method === 'GET' && url.pathname === '/api/quizzes') {
+    if (!requireAuth()) return;
+    const quizId = url.searchParams.get('id');
+    if (quizId) {
+      const quiz = db.getQuiz(quizId, user.id);
+      if (!quiz) return json(res, 404, { error: 'Quiz not found' });
+      return json(res, 200, { quiz });
+    }
+    return json(res, 200, { quizzes: db.getQuizzes(user.id) });
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/quizzes/submit') {
+    if (!requireAuth()) return;
+    const body = await parseBody(req);
+    const quizId = String(body.quizId || '');
+    if (!quizId || !body.answers || typeof body.answers !== 'object') {
+      return json(res, 400, { error: 'quizId and answers are required' });
+    }
+    const result = db.submitQuiz({ quizId, userId: user.id, answers: body.answers });
+    if (!result) return json(res, 404, { error: 'Quiz not found' });
+    return json(res, 200, { result });
+  }
+
+  // --------------------------------------------------------------------------
   // Chat History (Auth-required & session-owner-verified)
   // --------------------------------------------------------------------------
   if (req.method === 'GET' && url.pathname === '/api/chat/history') {

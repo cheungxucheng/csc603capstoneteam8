@@ -527,8 +527,14 @@ function resetProgressUI() {
   if ($('#streak-count')) $('#streak-count').textContent = '0 day streak';
   if ($('#mastery-percent')) $('#mastery-percent').textContent = '0%';
   if ($('#mastery-bar')) $('#mastery-bar').style.width = '0%';
+  if ($('#mastery-ring-value')) $('#mastery-ring-value').textContent = '0%';
+  if ($('#mastery-visual')) $('#mastery-visual').style.setProperty('--mastery', '0%');
   if ($('#stat-questions')) $('#stat-questions').textContent = '0';
   if ($('#focus-topic')) $('#focus-topic').textContent = 'Sign in to track';
+  if ($('#stat-quizzes')) $('#stat-quizzes').textContent = '0';
+  if ($('#stat-average-score')) $('#stat-average-score').textContent = '—';
+  if ($('#stat-weekly-activity')) $('#stat-weekly-activity').textContent = '0';
+  if ($('#recent-result')) $('#recent-result').hidden = true;
 }
 
 /**
@@ -549,11 +555,178 @@ async function loadProgress() {
     if ($('#streak-count')) $('#streak-count').textContent = `${p.streak || 1} day streak`;
     if ($('#mastery-percent')) $('#mastery-percent').textContent = `${p.mastery || 0}%`;
     if ($('#mastery-bar')) $('#mastery-bar').style.width = `${Math.min(100, Math.max(0, p.mastery || 0))}%`;
+    if ($('#mastery-ring-value')) $('#mastery-ring-value').textContent = `${p.mastery || 0}%`;
+    if ($('#mastery-visual')) $('#mastery-visual').style.setProperty('--mastery', `${Math.min(100, Math.max(0, p.mastery || 0))}%`);
     if ($('#stat-questions')) $('#stat-questions').textContent = `${p.questions ?? 0}`;
+    if ($('#stat-quizzes')) $('#stat-quizzes').textContent = `${p.quizzes ?? 0}`;
+    if ($('#stat-average-score')) $('#stat-average-score').textContent = p.quizzes ? `${p.averageQuizScore || 0}%` : '—';
+    if ($('#stat-weekly-activity')) $('#stat-weekly-activity').textContent = `${p.weeklyActivity ?? 0}`;
     if ($('#focus-topic') && p.focus) $('#focus-topic').textContent = p.focus;
+    if ($('#recent-result')) {
+      if (p.recentAttempt) {
+        $('#recent-result').hidden = false;
+        $('#recent-result-score').textContent = `${p.recentAttempt.score}/${p.recentAttempt.total}`;
+        $('#recent-result-title').textContent = `${p.recentAttempt.title} · ${p.recentAttempt.percentage}%`;
+      } else {
+        $('#recent-result').hidden = true;
+      }
+    }
   } catch (err) {
     console.warn('Could not load progress snapshot:', err);
   }
+}
+
+let activeQuiz = null;
+let activeQuizIndex = 0;
+let activeQuizAnswers = {};
+
+function openProgressModal() {
+  if (!currentUser) {
+    openAuthModal('login');
+    return;
+  }
+  const modal = $('#progress-modal');
+  modal.classList.add('open');
+  modal.setAttribute('aria-hidden', 'false');
+  loadDetailedProgress();
+}
+
+function closeProgressModal() {
+  const modal = $('#progress-modal');
+  modal.classList.remove('open');
+  modal.setAttribute('aria-hidden', 'true');
+}
+
+async function loadDetailedProgress() {
+  if (!currentUser) return;
+  try {
+    const [progressRes, quizzesRes] = await Promise.all([
+      fetch('/api/progress', { headers: authHeaders() }),
+      fetch('/api/quizzes', { headers: authHeaders() })
+    ]);
+    if (!progressRes.ok || !quizzesRes.ok) throw new Error('Could not load progress');
+    const progress = await progressRes.json();
+    const quizzes = (await quizzesRes.json()).quizzes || [];
+    $('#detail-mastery').textContent = `${progress.mastery || 0}%`;
+    $('#detail-mastery-bar').style.width = `${Math.min(100, Math.max(0, progress.mastery || 0))}%`;
+    $('#detail-streak').textContent = progress.streak || 0;
+    $('#detail-questions').textContent = progress.questions || 0;
+    $('#detail-quizzes').textContent = progress.quizzes || 0;
+    $('#detail-average-score').textContent = progress.quizzes ? `${progress.averageQuizScore || 0}%` : '—';
+    $('#detail-weekly-activity').textContent = progress.weeklyActivity ?? 0;
+
+    const topicList = $('#topic-progress-list');
+    topicList.innerHTML = progress.topics?.length ? progress.topics.map(topic => `
+      <div class="topic-progress-row"><div><strong>${escapeHtml(topic.topic)}</strong><span>${topic.correct_answers}/${topic.total_answers} correct</span></div><div class="topic-bar"><i style="width:${Math.min(100, topic.mastery || 0)}%"></i></div><b>${topic.mastery || 0}%</b></div>
+    `).join('') : '<p class="empty-state">Complete a quiz to see topic trends.</p>';
+
+    const activity = progress.activityByDay || [];
+    const maxActivity = Math.max(1, ...activity.map(day => day.count));
+    $('#detail-activity-total').textContent = `${progress.weeklyActivity ?? 0} activities`;
+    $('#detail-activity-chart').innerHTML = activity.map(day => `
+      <div class="activity-day" title="${day.count} activities on ${day.label}"><div class="activity-bar"><i style="height:${Math.max(day.count ? 14 : 4, day.count / maxActivity * 100)}%"></i></div><span>${escapeHtml(day.label)}</span></div>
+    `).join('');
+
+    const trend = $('#score-trend');
+    const attemptsForTrend = (progress.recentAttempts || []).slice(0, 6).reverse();
+    if (attemptsForTrend.length) {
+      trend.innerHTML = `<div class="trend-bars">${attemptsForTrend.map(attempt => {
+        const percentage = attempt.total ? Math.round(attempt.score / attempt.total * 100) : 0;
+        return `<div class="trend-column" title="${escapeHtml(attempt.title)}: ${percentage}%"><strong>${percentage}%</strong><i style="height:${Math.max(8, percentage)}%"></i><span>${new Date(attempt.completed_at).toLocaleDateString('en-US', { month: 'numeric', day: 'numeric' })}</span></div>`;
+      }).join('')}</div>`;
+    } else {
+      trend.innerHTML = '<p class="empty-state">Complete quizzes to see your trend.</p>';
+    }
+
+    const quizList = $('#quiz-list');
+    quizList.innerHTML = quizzes.length ? quizzes.map(quiz => `
+      <div class="quiz-card"><div><strong>${escapeHtml(quiz.title)}</strong><span>${escapeHtml(quiz.topic)} · ${quiz.questionCount} questions${quiz.attempts ? ` · ${quiz.attempts} attempt${quiz.attempts === 1 ? '' : 's'}` : ''}</span></div><button class="small-primary quiz-start-btn" data-quiz-id="${escapeHtml(quiz.id)}">Start quiz <span>→</span></button></div>
+    `).join('') : '<p class="empty-state">No quizzes are available yet.</p>';
+    quizList.querySelectorAll('.quiz-start-btn').forEach(button => button.addEventListener('click', () => startQuiz(button.dataset.quizId)));
+
+    const attempts = $('#attempt-list');
+    attempts.innerHTML = progress.recentAttempts?.length ? progress.recentAttempts.map(attempt => `
+      <div class="attempt-row"><div><strong>${escapeHtml(attempt.title)}</strong><span>${escapeHtml(attempt.topic)} · ${new Date(attempt.completed_at).toLocaleDateString()}</span><div class="attempt-score-track"><i style="width:${attempt.total ? Math.round(attempt.score / attempt.total * 100) : 0}%"></i></div></div><b>${attempt.score}/${attempt.total}</b></div>
+    `).join('') : '<p class="empty-state">No quiz attempts yet. Pick a quiz above to get started.</p>';
+  } catch (error) {
+    console.warn('Could not load detailed progress:', error);
+    const quizList = $('#quiz-list');
+    if (quizList) {
+      quizList.innerHTML = '<p class="empty-state">Quizzes could not be loaded. Refresh the page after restarting the OwlChemy server.</p>';
+    }
+  }
+}
+
+function openQuizModal() {
+  const modal = $('#quiz-modal');
+  modal.classList.add('open');
+  modal.setAttribute('aria-hidden', 'false');
+}
+
+function closeQuizModal() {
+  const modal = $('#quiz-modal');
+  modal.classList.remove('open');
+  modal.setAttribute('aria-hidden', 'true');
+  activeQuiz = null;
+}
+
+async function startQuiz(quizId) {
+  try {
+    const response = await fetch(`/api/quizzes?id=${encodeURIComponent(quizId)}`, { headers: authHeaders() });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Quiz unavailable');
+    activeQuiz = data.quiz;
+    activeQuizIndex = 0;
+    activeQuizAnswers = {};
+    $('#quiz-topic-label').textContent = activeQuiz.topic;
+    $('#quiz-modal-title').textContent = activeQuiz.title;
+    closeProgressModal();
+    openQuizModal();
+    renderQuizQuestion();
+  } catch (error) {
+    alert(error.message);
+  }
+}
+
+function renderQuizQuestion() {
+  if (!activeQuiz) return;
+  const question = activeQuiz.questions[activeQuizIndex];
+  const selected = activeQuizAnswers[question.id] || '';
+  $('#quiz-player').innerHTML = `
+    <div class="quiz-progress-label">Question ${activeQuizIndex + 1} of ${activeQuiz.questions.length}</div>
+    <div class="quiz-progress-track"><i style="width:${((activeQuizIndex + 1) / activeQuiz.questions.length) * 100}%"></i></div>
+    <h3 class="quiz-question">${escapeHtml(question.prompt)}</h3>
+    <div class="quiz-options">${question.options.map((option, index) => { const letter = String.fromCharCode(65 + index); return `<label class="quiz-option ${selected === letter ? 'selected' : ''}"><input type="radio" name="quiz-answer" value="${letter}" ${selected === letter ? 'checked' : ''}/><span class="option-letter">${letter}</span><span>${escapeHtml(option)}</span></label>`; }).join('')}</div>
+    <div class="quiz-actions"><button type="button" class="link-btn" id="quiz-back-btn" ${activeQuizIndex === 0 ? 'disabled' : ''}>← Back</button><button type="button" class="small-primary" id="quiz-next-btn">${activeQuizIndex === activeQuiz.questions.length - 1 ? 'Submit quiz' : 'Next question'} <span>→</span></button></div>
+  `;
+  $('#quiz-player').querySelectorAll('input[name="quiz-answer"]').forEach(input => input.addEventListener('change', event => {
+    activeQuizAnswers[question.id] = event.target.value;
+    renderQuizQuestion();
+  }));
+  $('#quiz-back-btn').addEventListener('click', () => { activeQuizIndex -= 1; renderQuizQuestion(); });
+  $('#quiz-next-btn').addEventListener('click', async () => {
+    if (!activeQuizAnswers[question.id]) return;
+    if (activeQuizIndex < activeQuiz.questions.length - 1) {
+      activeQuizIndex += 1;
+      renderQuizQuestion();
+    } else {
+      await submitActiveQuiz();
+    }
+  });
+}
+
+async function submitActiveQuiz() {
+  const response = await fetch('/api/quizzes/submit', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ quizId: activeQuiz.id, answers: activeQuizAnswers }) });
+  const data = await response.json();
+  if (!response.ok) { alert(data.error || 'Could not submit quiz'); return; }
+  const result = data.result;
+  $('#quiz-player').innerHTML = `
+    <div class="quiz-result"><span class="eyebrow">QUIZ COMPLETE</span><strong>${result.score}/${result.total}</strong><p>${result.percentage}% — ${result.percentage >= 80 ? 'Great work.' : 'Use the review below to strengthen the gaps.'}</p></div>
+    <div class="quiz-review">${result.review.map(item => `<div class="review-item ${item.correct ? 'correct' : 'incorrect'}"><strong>${item.correct ? '✓' : '×'} ${escapeHtml(item.prompt)}</strong><span>Your answer: ${item.selected ? escapeHtml(item.selected) : 'Not answered'} · Correct: ${escapeHtml(item.correctAnswer)}</span><p>${escapeHtml(item.explanation)}</p></div>`).join('')}</div>
+    <div class="quiz-actions"><button type="button" class="small-primary" id="quiz-done-btn">Back to progress <span>→</span></button></div>
+  `;
+  $('#quiz-done-btn').addEventListener('click', () => { closeQuizModal(); openProgressModal(); });
+  loadProgress();
 }
 
 /**
@@ -841,8 +1014,18 @@ $('.close-insights')?.addEventListener('click', () => {
 $('#show-insights-topbar')?.addEventListener('click', () => {
   $('.app-shell').classList.remove('insights-closed');
 });
-$('#nav-progress-link')?.addEventListener('click', () => {
-  $('.app-shell').classList.remove('insights-closed');
+$('#nav-progress-link')?.addEventListener('click', event => {
+  event.preventDefault();
+  openProgressModal();
+});
+$('#show-insights-topbar')?.addEventListener('dblclick', openProgressModal);
+$('#progress-modal-close')?.addEventListener('click', closeProgressModal);
+$('#progress-modal')?.addEventListener('click', event => {
+  if (event.target === $('#progress-modal')) closeProgressModal();
+});
+$('#quiz-modal-close')?.addEventListener('click', closeQuizModal);
+$('#quiz-modal')?.addEventListener('click', event => {
+  if (event.target === $('#quiz-modal')) closeQuizModal();
 });
 
 $('#tab-mat-list')?.addEventListener('click', () => switchMaterialsTab('list'));
@@ -1022,6 +1205,8 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Escape') {
     if ($('#auth-modal').classList.contains('open')) closeAuthModal();
     if ($('#materials-modal').classList.contains('open')) closeMaterialsModal();
+    if ($('#progress-modal').classList.contains('open')) closeProgressModal();
+    if ($('#quiz-modal').classList.contains('open')) closeQuizModal();
   }
 });
 
