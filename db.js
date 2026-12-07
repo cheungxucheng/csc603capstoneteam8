@@ -110,6 +110,46 @@ function initDatabase() {
       focus TEXT DEFAULT 'Membrane transport',
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
+
+    CREATE TABLE IF NOT EXISTS quizzes (
+      id TEXT PRIMARY KEY,
+      user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      topic TEXT NOT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS quiz_questions (
+      id TEXT PRIMARY KEY,
+      quiz_id TEXT NOT NULL REFERENCES quizzes(id) ON DELETE CASCADE,
+      question_order INTEGER NOT NULL,
+      prompt TEXT NOT NULL,
+      options TEXT NOT NULL,
+      correct_answer TEXT NOT NULL,
+      explanation TEXT NOT NULL,
+      topic TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS quiz_attempts (
+      id TEXT PRIMARY KEY,
+      quiz_id TEXT NOT NULL REFERENCES quizzes(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      score INTEGER NOT NULL,
+      total INTEGER NOT NULL,
+      answers TEXT NOT NULL,
+      completed_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS topic_progress (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      topic TEXT NOT NULL,
+      attempts INTEGER DEFAULT 0,
+      correct_answers INTEGER DEFAULT 0,
+      total_answers INTEGER DEFAULT 0,
+      mastery INTEGER DEFAULT 0,
+      last_practiced DATETIME DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (user_id, topic)
+    );
   `);
 
   // Ensure any legacy orphaned messages for the demo user are linked to default session
@@ -211,6 +251,21 @@ Factors affecting enzyme kinetics include temperature, pH, substrate concentrati
         db.prepare('UPDATE documents SET chunks = ? WHERE id = ?').run(chunks.length, d.id);
       }
     }
+  }
+
+  if (db.prepare('SELECT COUNT(*) AS count FROM quizzes').get().count === 0) {
+    createQuiz({
+      id: 'quiz-cellular-respiration',
+      title: 'Cellular Respiration Essentials',
+      topic: 'Cellular respiration',
+      questions: [
+        { prompt: 'Where does glycolysis take place?', options: ['Mitochondrial matrix', 'Cytoplasm', 'Nucleus', 'Chloroplast'], correctAnswer: 'B', explanation: 'Glycolysis occurs in the cytoplasm and does not require oxygen.' },
+        { prompt: 'What is the net ATP yield of glycolysis per glucose molecule?', options: ['1 ATP', '2 ATP', '4 ATP', '36 ATP'], correctAnswer: 'B', explanation: 'Glycolysis produces four ATP but uses two, for a net gain of two ATP.' },
+        { prompt: 'What molecule enters the citric acid cycle after pyruvate oxidation?', options: ['Glucose', 'Lactate', 'Acetyl-CoA', 'NADH'], correctAnswer: 'C', explanation: 'Pyruvate is converted to acetyl-CoA before entering the citric acid cycle.' },
+        { prompt: 'What creates the proton gradient used by ATP synthase?', options: ['The electron transport chain', 'DNA replication', 'Glycolysis', 'Fermentation'], correctAnswer: 'A', explanation: 'Electron transport chain complexes pump protons across the inner mitochondrial membrane.' },
+        { prompt: 'What is the primary purpose of fermentation?', options: ['Produce large amounts of ATP', 'Regenerate NAD+ so glycolysis can continue', 'Create acetyl-CoA', 'Pump protons into the mitochondrion'], correctAnswer: 'B', explanation: 'Fermentation regenerates NAD+ when oxygen is unavailable, allowing glycolysis to continue.' }
+      ]
+    });
   }
 }
 
@@ -406,15 +461,75 @@ function getProgress(userId) {
       questions: 0,
       mastery: 0,
       strengths: ['Cell biology'],
-      focus: 'Introduction & key terms'
+      focus: 'Introduction & key terms',
+      quizzes: 0,
+      averageQuizScore: 0,
+      weeklyActivity: 0,
+      activityByDay: [],
+      recentAttempt: null,
+      topics: [],
+      recentAttempts: []
     };
   }
+  const topicRows = db.prepare(`
+    SELECT topic, attempts, correct_answers, total_answers, mastery, last_practiced
+    FROM topic_progress WHERE user_id = ? ORDER BY mastery DESC, topic ASC
+  `).all(userId);
+  const attempts = db.prepare(`
+    SELECT a.id, a.score, a.total, a.completed_at, q.title, q.topic
+    FROM quiz_attempts a JOIN quizzes q ON q.id = a.quiz_id
+    WHERE a.user_id = ? ORDER BY a.completed_at DESC LIMIT 10
+  `).all(userId);
+  const quizCount = db.prepare('SELECT COUNT(*) AS count FROM quiz_attempts WHERE user_id = ?').get(userId).count;
+  const averageQuizScore = db.prepare(`
+    SELECT COALESCE(ROUND(AVG(score * 100.0 / NULLIF(total, 0))), 0) AS score
+    FROM quiz_attempts WHERE user_id = ?
+  `).get(userId).score;
+  const weeklyQuestions = db.prepare(`
+    SELECT COUNT(*) AS count FROM chat_messages
+    WHERE user_id = ? AND role = 'user' AND created_at >= datetime('now', '-7 days')
+  `).get(userId).count;
+  const weeklyQuizzes = db.prepare(`
+    SELECT COUNT(*) AS count FROM quiz_attempts
+    WHERE user_id = ? AND completed_at >= datetime('now', '-7 days')
+  `).get(userId).count;
+  const activityByDay = Array.from({ length: 7 }, (_, index) => {
+    const date = new Date();
+    date.setDate(date.getDate() - (6 - index));
+    const isoDate = date.toISOString().slice(0, 10);
+    return { date: isoDate, label: date.toLocaleDateString('en-US', { weekday: 'short' }), count: 0 };
+  });
+  const activityLookup = new Map(activityByDay.map(day => [day.date, day]));
+  db.prepare(`
+    SELECT DATE(created_at) AS day, COUNT(*) AS count FROM chat_messages
+    WHERE user_id = ? AND role = 'user' AND created_at >= datetime('now', '-6 days')
+    GROUP BY DATE(created_at)
+  `).all(userId).forEach(row => { if (activityLookup.has(row.day)) activityLookup.get(row.day).count += row.count; });
+  db.prepare(`
+    SELECT DATE(completed_at) AS day, COUNT(*) AS count FROM quiz_attempts
+    WHERE user_id = ? AND completed_at >= datetime('now', '-6 days')
+    GROUP BY DATE(completed_at)
+  `).all(userId).forEach(row => { if (activityLookup.has(row.day)) activityLookup.get(row.day).count += row.count; });
+  const strengths = topicRows.length
+    ? topicRows.slice(0, 2).map(row => row.topic)
+    : (typeof row.strengths === 'string' ? JSON.parse(row.strengths) : row.strengths);
+
   return {
     streak: row.streak,
     questions: row.questions,
     mastery: row.mastery,
-    strengths: typeof row.strengths === 'string' ? JSON.parse(row.strengths) : row.strengths,
-    focus: row.focus
+    strengths,
+    focus: topicRows.length ? topicRows[topicRows.length - 1].topic : row.focus,
+    quizzes: quizCount,
+    averageQuizScore,
+    weeklyActivity: weeklyQuestions + weeklyQuizzes,
+    activityByDay,
+    recentAttempt: attempts[0] ? {
+      ...attempts[0],
+      percentage: attempts[0].total ? Math.round(attempts[0].score / attempts[0].total * 100) : 0
+    } : null,
+    topics: topicRows,
+    recentAttempts: attempts
   };
 }
 
@@ -426,6 +541,114 @@ function incrementUserQuestions(userId) {
         updated_at = CURRENT_TIMESTAMP
     WHERE user_id = ?
   `).run(userId);
+}
+
+function createQuiz({ id = `quiz-${crypto.randomUUID()}`, userId = null, title, topic, questions }) {
+  db.prepare('INSERT INTO quizzes (id, user_id, title, topic) VALUES (?, ?, ?, ?)').run(id, userId, title, topic);
+  const insert = db.prepare(`
+    INSERT INTO quiz_questions (id, quiz_id, question_order, prompt, options, correct_answer, explanation, topic)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  questions.forEach((question, index) => {
+    insert.run(
+      `${id}-q${index + 1}`,
+      id,
+      index + 1,
+      question.prompt,
+      JSON.stringify(question.options),
+      question.correctAnswer,
+      question.explanation,
+      question.topic || topic
+    );
+  });
+  return { id, userId, title, topic, questionCount: questions.length };
+}
+
+function getQuizzes(userId) {
+  return db.prepare(`
+    SELECT q.id, q.title, q.topic, q.created_at,
+      COUNT(qq.id) AS questionCount,
+      (SELECT COUNT(*) FROM quiz_attempts a WHERE a.quiz_id = q.id AND a.user_id = ?) AS attempts
+    FROM quizzes q LEFT JOIN quiz_questions qq ON qq.quiz_id = q.id
+    WHERE q.user_id IS NULL OR q.user_id = ?
+    GROUP BY q.id ORDER BY q.created_at ASC
+  `).all(userId, userId);
+}
+
+function getQuiz(quizId, userId) {
+  const quiz = db.prepare(`
+    SELECT id, title, topic, created_at FROM quizzes
+    WHERE id = ? AND (user_id IS NULL OR user_id = ?)
+  `).get(quizId, userId);
+  if (!quiz) return null;
+  const questions = db.prepare(`
+    SELECT id, question_order, prompt, options, topic
+    FROM quiz_questions WHERE quiz_id = ? ORDER BY question_order ASC
+  `).all(quizId).map(question => ({
+    ...question,
+    options: JSON.parse(question.options)
+  }));
+  return { ...quiz, questions, questionCount: questions.length };
+}
+
+function submitQuiz({ quizId, userId, answers = {} }) {
+  const quiz = db.prepare(`
+    SELECT id, title, topic FROM quizzes
+    WHERE id = ? AND (user_id IS NULL OR user_id = ?)
+  `).get(quizId, userId);
+  if (!quiz) return null;
+  const questions = db.prepare(`
+    SELECT id, prompt, options, correct_answer, explanation, topic
+    FROM quiz_questions WHERE quiz_id = ? ORDER BY question_order ASC
+  `).all(quizId);
+  const review = questions.map(question => {
+    const selected = answers[question.id] || null;
+    return {
+      id: question.id,
+      prompt: question.prompt,
+      options: JSON.parse(question.options),
+      selected,
+      correctAnswer: question.correct_answer,
+      correct: selected === question.correct_answer,
+      explanation: question.explanation,
+      topic: question.topic
+    };
+  });
+  const score = review.filter(item => item.correct).length;
+  const total = review.length;
+  const attemptId = `attempt-${crypto.randomUUID()}`;
+  db.prepare(`
+    INSERT INTO quiz_attempts (id, quiz_id, user_id, score, total, answers)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `).run(attemptId, quizId, userId, score, total, JSON.stringify(answers));
+
+  const byTopic = new Map();
+  review.forEach(item => {
+    const existing = byTopic.get(item.topic) || { correct: 0, total: 0 };
+    existing.correct += item.correct ? 1 : 0;
+    existing.total += 1;
+    byTopic.set(item.topic, existing);
+  });
+  const upsertTopic = db.prepare(`
+    INSERT INTO topic_progress (user_id, topic, attempts, correct_answers, total_answers, mastery, last_practiced)
+    VALUES (?, ?, 1, ?, ?, ?, CURRENT_TIMESTAMP)
+    ON CONFLICT(user_id, topic) DO UPDATE SET
+      attempts = attempts + 1,
+      correct_answers = correct_answers + excluded.correct_answers,
+      total_answers = total_answers + excluded.total_answers,
+      mastery = ROUND((correct_answers + excluded.correct_answers) * 100.0 / (total_answers + excluded.total_answers)),
+      last_practiced = CURRENT_TIMESTAMP
+  `);
+  for (const [topic, result] of byTopic) {
+    upsertTopic.run(userId, topic, result.correct, result.total, Math.round(result.correct / result.total * 100));
+  }
+  const overall = db.prepare('SELECT ROUND(AVG(mastery)) AS mastery FROM topic_progress WHERE user_id = ?').get(userId).mastery || 0;
+  const weakest = db.prepare('SELECT topic FROM topic_progress WHERE user_id = ? ORDER BY mastery ASC, last_practiced DESC LIMIT 1').get(userId);
+  const strongest = db.prepare('SELECT topic FROM topic_progress WHERE user_id = ? ORDER BY mastery DESC, last_practiced DESC LIMIT 2').all(userId).map(row => row.topic);
+  db.prepare(`UPDATE user_progress SET questions = questions + ?, mastery = ?, strengths = ?, focus = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?`)
+    .run(total, overall, JSON.stringify(strongest), weakest ? weakest.topic : quiz.topic, userId);
+
+  return { attemptId, quizId, title: quiz.title, topic: quiz.topic, score, total, percentage: total ? Math.round(score / total * 100) : 0, review };
 }
 
 // Chat messages persistence
@@ -529,6 +752,10 @@ module.exports = {
   getDocumentChunks,
   getProgress,
   incrementUserQuestions,
+  createQuiz,
+  getQuizzes,
+  getQuiz,
+  submitQuiz,
   saveChatMessage,
   getChatHistory,
   retrievePassages

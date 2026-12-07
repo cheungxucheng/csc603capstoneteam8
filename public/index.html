@@ -111,7 +111,10 @@
           <strong>Course mastery</strong>
           <span id="mastery-percent">0%</span>
         </div>
-        <div class="progress-track"><div id="mastery-bar" style="width: 0%;"></div></div>
+        <div class="mastery-visual" id="mastery-visual" style="--mastery: 0%;">
+          <div class="mastery-ring"><strong id="mastery-ring-value">0%</strong></div>
+          <div><b>Overall understanding</b><span>Based on questions and quiz results</span></div>
+        </div>
         <p>Based on your recent questions and quiz results.</p>
       </div>
       <div class="focus-card">
@@ -123,15 +126,9 @@
         <p>You’re getting there. A little more practice will help lock this in.</p>
         <button class="outline-button" data-prompt="Help me practice membrane transport.">Practice this topic <span>→</span></button>
       </div>
-      <div class="stats-row">
-        <div>
-          <strong id="stat-questions">0</strong>
-          <span>Questions asked</span>
-        </div>
-        <div>
-          <strong id="stat-quizzes">0</strong>
-          <span>Quizzes completed</span>
-        </div>
+      <div class="recent-result" id="recent-result" hidden>
+        <div class="card-heading"><strong>Latest result</strong><span id="recent-result-score"></span></div>
+        <p id="recent-result-title"></p>
       </div>
       <div class="tip">
         <span>🦉</span>
@@ -249,6 +246,50 @@
           </button>
         </form>
       </div>
+    </div>
+  </div>
+
+  <!-- Detailed progress dashboard -->
+  <div id="progress-modal" class="modal-backdrop" aria-hidden="true">
+    <div class="modal-dialog progress-dialog" role="dialog" aria-modal="true" aria-labelledby="progress-modal-title">
+      <button type="button" class="modal-close" id="progress-modal-close" aria-label="Close dialog">×</button>
+      <div class="modal-header">
+        <div class="brand-mark small">◒</div>
+        <div>
+          <h2 id="progress-modal-title">My progress</h2>
+          <p class="auth-subtitle">See what is sticking, where to focus next, and practice with a short quiz.</p>
+        </div>
+      </div>
+      <div class="progress-dashboard" id="progress-dashboard">
+        <div class="progress-hero-card">
+          <div><span class="eyebrow">COURSE MASTERY</span><strong id="detail-mastery">0%</strong><span>Keep building your understanding one concept at a time.</span></div>
+          <div class="large-progress-track"><div id="detail-mastery-bar"></div></div>
+        </div>
+        <div class="detail-stat-grid">
+          <div><strong id="detail-streak">0</strong><span>day streak</span></div>
+          <div><strong id="detail-questions">0</strong><span>questions asked</span></div>
+          <div><strong id="detail-quizzes">0</strong><span>quizzes completed</span></div>
+          <div><strong id="detail-average-score">—</strong><span>average quiz score</span></div>
+          <div><strong id="detail-weekly-activity">0</strong><span>this week</span></div>
+        </div>
+        <div class="progress-visual-grid">
+          <section class="progress-section visual-panel"><div class="section-title"><h3>Weekly activity</h3><span id="detail-activity-total">0 activities</span></div><div class="activity-chart" id="detail-activity-chart" aria-label="Study activity for the last seven days"></div></section>
+          <section class="progress-section visual-panel"><div class="section-title"><h3>Quiz trend</h3><span>Recent scores</span></div><div class="score-trend" id="score-trend"><p class="empty-state">Complete quizzes to see your trend.</p></div></section>
+        </div>
+        <section class="progress-section"><div class="section-title"><h3>Topic mastery</h3><span>Based on quiz attempts</span></div><div id="topic-progress-list" class="topic-progress-list"><p class="empty-state">Complete a quiz to see topic trends.</p></div></section>
+        <section class="progress-section"><div class="section-title"><h3>Practice quizzes</h3><span>Short checks for understanding</span></div><div id="quiz-list" class="quiz-list"><p class="empty-state">Loading quizzes…</p></div></section>
+        <section class="progress-section"><div class="section-title"><h3>Recent attempts</h3><span>Your latest results</span></div><div id="attempt-list" class="attempt-list"><p class="empty-state">No quiz attempts yet.</p></div></section>
+      </div>
+    </div>
+  </div>
+
+  <!-- Quiz player -->
+  <div id="quiz-modal" class="modal-backdrop" aria-hidden="true">
+    <div class="modal-dialog quiz-dialog" role="dialog" aria-modal="true" aria-labelledby="quiz-modal-title">
+      <button type="button" class="modal-close" id="quiz-modal-close" aria-label="Close dialog">×</button>
+      <div class="quiz-kicker" id="quiz-topic-label"></div>
+      <h2 id="quiz-modal-title">Practice quiz</h2>
+      <div id="quiz-player"></div>
     </div>
   </div>
 
