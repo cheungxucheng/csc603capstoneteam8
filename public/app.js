@@ -152,6 +152,49 @@ function closeAuthModal() {
   modal.setAttribute('aria-hidden', 'true');
 }
 
+let activeActionDialogResolve = null;
+
+function closeActionDialog(result = null) {
+  const modal = $('#action-modal');
+  modal.classList.remove('open');
+  modal.setAttribute('aria-hidden', 'true');
+  if (activeActionDialogResolve) {
+    const resolve = activeActionDialogResolve;
+    activeActionDialogResolve = null;
+    resolve(result);
+  }
+}
+
+function openActionDialog({ title, message, confirmLabel = 'Continue', icon = '🦉', input = false, inputValue = '', placeholder = '' }) {
+  if (activeActionDialogResolve) closeActionDialog(null);
+  const modal = $('#action-modal');
+  $('#action-modal-title').textContent = title;
+  $('#action-modal-message').textContent = message;
+  $('#action-modal-icon').textContent = icon;
+  $('#action-modal-confirm').textContent = confirmLabel;
+  const inputEl = $('#action-modal-input');
+  inputEl.value = inputValue;
+  inputEl.placeholder = placeholder;
+  inputEl.style.display = input ? 'block' : 'none';
+  modal.classList.add('open');
+  modal.setAttribute('aria-hidden', 'false');
+  setTimeout(() => (input ? inputEl : $('#action-modal-confirm')).focus(), 50);
+  return new Promise(resolve => { activeActionDialogResolve = resolve; });
+}
+
+$('#action-modal-close')?.addEventListener('click', () => closeActionDialog(null));
+$('#action-modal-cancel')?.addEventListener('click', () => closeActionDialog(null));
+$('#action-modal-confirm')?.addEventListener('click', () => {
+  const input = $('#action-modal-input');
+  closeActionDialog(input.style.display !== 'none' ? input.value.trim() : true);
+});
+$('#action-modal-input')?.addEventListener('keydown', event => {
+  if (event.key === 'Enter') $('#action-modal-confirm').click();
+});
+$('#action-modal')?.addEventListener('click', event => {
+  if (event.target === $('#action-modal')) closeActionDialog(null);
+});
+
 /**
  * Handle user sign out
  */
@@ -413,7 +456,13 @@ async function loadSessions(preserveMessages = false) {
           e.stopPropagation(); // Don't trigger session select
           const sessionId = btn.dataset.id;
           const sessionTitle = btn.dataset.title;
-          if (!confirm(`Are you sure you want to delete session "${sessionTitle}"?`)) return;
+          const shouldDelete = await openActionDialog({
+            title: 'Delete study session?',
+            message: `This will permanently remove “${sessionTitle}” and its chat history.`,
+            confirmLabel: 'Delete session',
+            icon: '🗑️'
+          });
+          if (!shouldDelete) return;
 
           try {
             const res = await fetch(`/api/sessions?id=${encodeURIComponent(sessionId)}`, {
@@ -978,7 +1027,14 @@ async function createNewSession(customTitle = null) {
     openAuthModal('login');
     return;
   }
-  const titleInput = customTitle || prompt('Enter a name for this study session:', 'Biology study session');
+  const titleInput = customTitle || await openActionDialog({
+    title: 'Start a new study session',
+    message: 'Give this session a name so you can find it later.',
+    confirmLabel: 'Create session',
+    input: true,
+    inputValue: 'Biology study session',
+    placeholder: 'e.g. Cellular respiration review'
+  });
   if (titleInput === null) return; // User cancelled prompt
   const title = titleInput.trim() || 'New study session';
   messages.innerHTML = '';
@@ -1169,7 +1225,12 @@ $('#help-btn')?.addEventListener('click', () => {
 // Auth modal triggers
 $('#auth-action-btn').addEventListener('click', () => {
   if (currentUser) {
-    handleSignOut();
+    openActionDialog({
+      title: 'Sign out of OwlChemy?',
+      message: `You are signed in as ${currentUser.name}. Your saved sessions will remain available when you sign back in.`,
+      confirmLabel: 'Sign out',
+      icon: '👋'
+    }).then(shouldSignOut => { if (shouldSignOut) handleSignOut(); });
   } else {
     openAuthModal('login');
   }
@@ -1177,9 +1238,12 @@ $('#auth-action-btn').addEventListener('click', () => {
 
 $('#top-auth-btn').addEventListener('click', () => {
   if (currentUser) {
-    if (confirm(`Signed in as ${currentUser.name} (${currentUser.email}). Do you want to sign out?`)) {
-      handleSignOut();
-    }
+    openActionDialog({
+      title: 'Sign out of OwlChemy?',
+      message: `You are signed in as ${currentUser.name}. Your saved sessions will remain available when you sign back in.`,
+      confirmLabel: 'Sign out',
+      icon: '👋'
+    }).then(shouldSignOut => { if (shouldSignOut) handleSignOut(); });
   } else {
     openAuthModal('login');
   }
@@ -1203,6 +1267,7 @@ $('#auth-modal').addEventListener('click', event => {
 
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape') {
+    if ($('#action-modal').classList.contains('open')) closeActionDialog(null);
     if ($('#auth-modal').classList.contains('open')) closeAuthModal();
     if ($('#materials-modal').classList.contains('open')) closeMaterialsModal();
     if ($('#progress-modal').classList.contains('open')) closeProgressModal();

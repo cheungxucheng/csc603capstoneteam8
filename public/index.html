@@ -184,6 +184,21 @@
     </div>
   </div>
 
+  <!-- OwlChemy action dialog used for confirmations and text entry -->
+  <div id="action-modal" class="modal-backdrop" aria-hidden="true">
+    <div class="modal-dialog action-dialog" role="dialog" aria-modal="true" aria-labelledby="action-modal-title">
+      <button type="button" class="modal-close" id="action-modal-close" aria-label="Close dialog">×</button>
+      <div class="action-dialog-icon" id="action-modal-icon">🦉</div>
+      <h2 id="action-modal-title">Confirm action</h2>
+      <p id="action-modal-message"></p>
+      <input type="text" id="action-modal-input" class="action-dialog-input" autocomplete="off" />
+      <div class="action-dialog-actions">
+        <button type="button" class="action-cancel-btn" id="action-modal-cancel">Cancel</button>
+        <button type="button" class="action-confirm-btn" id="action-modal-confirm">Continue</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Course Materials & RAG Document Manager Modal -->
   <div id="materials-modal" class="modal-backdrop" aria-hidden="true">
     <div class="modal-dialog materials-dialog" role="dialog" aria-modal="true" aria-labelledby="materials-modal-title">

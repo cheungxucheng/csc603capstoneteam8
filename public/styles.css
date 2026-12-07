@@ -1118,6 +1118,87 @@ textarea {
     transform: translateY(0) scale(1);
 }
 
+.action-dialog {
+    max-width: 390px;
+    padding: 28px;
+    text-align: center;
+}
+
+.action-dialog-icon {
+    width: 46px;
+    height: 46px;
+    display: grid;
+    place-items: center;
+    margin: 0 auto 13px;
+    border-radius: 14px;
+    background: var(--pale-purple);
+    font-size: 23px;
+}
+
+.action-dialog h2 {
+    margin: 0;
+    color: var(--ink);
+    font-size: 19px;
+}
+
+.action-dialog p {
+    margin: 8px 0 18px;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.action-dialog-input {
+    width: 100%;
+    box-sizing: border-box;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    padding: 11px 12px;
+    color: var(--ink);
+    background: #fafaf9;
+    outline: none;
+    font: inherit;
+    font-size: 13px;
+    text-align: left;
+    margin-bottom: 18px;
+}
+
+.action-dialog-input:focus {
+    background: #fff;
+    border-color: var(--purple);
+    box-shadow: 0 0 0 3px rgba(106, 85, 216, .14);
+}
+
+.action-dialog-actions {
+    display: flex;
+    gap: 9px;
+    justify-content: center;
+}
+
+.action-dialog-actions button {
+    flex: 1;
+    border-radius: 9px;
+    padding: 10px 12px;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.action-cancel-btn {
+    border: 1px solid var(--line);
+    background: #fff;
+    color: var(--muted);
+}
+
+.action-confirm-btn {
+    border: 1px solid var(--purple);
+    background: var(--purple);
+    color: #fff;
+}
+
+.action-confirm-btn:hover { opacity: .92; }
+
 .modal-close {
     position: absolute;
     top: 18px;
