@@ -72,7 +72,9 @@ TUTORING GUIDELINES:
    - Mention the specific course document source if referenced.
 3. If the question extends beyond the excerpts, provide an accurate educational answer, but kindly note that this was not in their uploaded notes.
 4. Conclude your response with a quick thought exercise or a practice question to help the student test their recall.
-5. Maintain a wise, encouraging, and collaborative tone.`;
+5. Maintain a wise, encouraging, and collaborative tone.
+Keep responses under 700 words. Complete all sections and do not end mid-sentence.
+For simple scientific notation, use Unicode symbols such as K⁺, Ca²⁺, and H₂O. Do not output HTML entities or raw LaTeX unless math rendering is enabled.`;
 }
 
 /**
@@ -205,7 +207,7 @@ async function callOpenAiCompatibleChat({ url, token, model, messages }) {
         model,
         messages,
         temperature: 0.7,
-        max_tokens: 650,
+        max_tokens: 1600,
         top_p: 0.9
       }),
       signal: controller.signal
